@@ -181,6 +181,49 @@
         : handler);
   }
 
+  // 5. Resize-loop guard. Spotify's "fit the title" code can get stuck: it
+  //    changes a heading's font size, which resizes the heading, which fires
+  //    its ResizeObserver, which changes the font size back... forever
+  //    (seen: a playlist <h1> flipping 6rem <-> 2rem ~80x per second, ~20% CPU).
+  //    When an observed element keeps flipping between the same two sizes,
+  //    its notifications are held and delivered once per second instead.
+  //    Normal resizes (window drags, layout changes) don't flip back and
+  //    forth, so they are delivered immediately exactly as before.
+  const RealRO = window.ResizeObserver;
+  if (RealRO) {
+    const FLIPS_TO_DAMP = 6; // A->B->A->B... before damping kicks in
+    window.ResizeObserver = class ResizeObserver extends RealRO {
+      constructor(callback) {
+        const seen = new WeakMap(); // target -> { prev, last, flips, at }
+        const held = new Map(); // target -> latest entry
+        let holdTimer = 0;
+        super(function (entries, observer) {
+          const t = performance.now();
+          const pass = [];
+          for (const e of entries) {
+            const size = Math.round(e.contentRect.width) + "x" + Math.round(e.contentRect.height);
+            let s = seen.get(e.target);
+            if (!s) seen.set(e.target, (s = { prev: "", last: "", flips: 0, at: 0 }));
+            if (t - s.at > 1000) s.flips = 0; // quiet for a second: trust it again
+            if (size === s.prev && size !== s.last) s.flips++;
+            s.prev = s.last; s.last = size; s.at = t;
+            if (s.flips >= FLIPS_TO_DAMP) held.set(e.target, e);
+            else pass.push(e);
+          }
+          if (pass.length) callback.call(observer, pass, observer);
+          if (held.size && !holdTimer) {
+            holdTimer = real.setTimeout(() => {
+              holdTimer = 0;
+              const later = [...held.values()];
+              held.clear();
+              if (later.length) callback.call(observer, later, observer);
+            }, 1000);
+          }
+        });
+      }
+    };
+  }
+
   // 4. Media control from outside the page (mouse button 5 / media keys while
   //    the window is unfocused): presses Spotify's own player buttons, after
   //    lifting background mode so the click is handled at full speed.
