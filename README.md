@@ -1,4 +1,4 @@
-# Shitify 🎧
+# Shitify 
 
 The Spotify desktop app was eating 25% of my CPU and 2 GB of RAM just to play music in the background, so I made this.
 
